@@ -9,9 +9,6 @@ r'''! TokaMaker Pulse Optimization
     @ingroup doxy_oft_python
 '''
 import numpy as np
-from tqdm import tqdm
-import cvxopt as cx
-import csv
 from scipy.linalg import expm
 
 def optimize_trajectories(mygs, lcfs, psi_lcfs,
@@ -19,6 +16,15 @@ def optimize_trajectories(mygs, lcfs, psi_lcfs,
                           we=1, wDe=.1, wD2e=.1,
                           wu=1.E-2, wDu=1, wD2u=1,
                           Imax = 5.0E3, Vmax = 300.0):
+    try:
+        import cvxopt as cx
+    except ImportError as err:
+        raise ImportError('optimize_trajectories requires the "cvxopt" package') from err
+    try:
+        from tqdm import tqdm
+    except ImportError:
+        def tqdm(iterable):
+            return iterable
     #==============================================================================
     # Mesh geometry (TokaMaker's plotting triangulation: mygs.r, mygs.lc, mygs.reg)
     #==============================================================================
@@ -179,7 +185,8 @@ def optimize_trajectories(mygs, lcfs, psi_lcfs,
     wu, wDu, wD2u = wu/V_scale**2, wDu/V_scale**2, wD2u/V_scale**2
 
     def diff_ops(n):
-        D1 = np.zeros((n-1, n)); D2 = np.zeros((n-2, n))
+        D1 = np.zeros((n-1, n))
+        D2 = np.zeros((n-2, n))
         for i in range(n-1):
             D1[i, i], D1[i, i+1] = -1.0, 1.0
         for i in range(n-2):
