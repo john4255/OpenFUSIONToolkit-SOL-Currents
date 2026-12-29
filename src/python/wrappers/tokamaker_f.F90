@@ -169,7 +169,7 @@ END SUBROUTINE tokamaker_equil_copy
 !---------------------------------------------------------------------------------
 !> Set TokaMaker equilibrium object for use in TokaMaker wrapper object
 !!
-!! Removes the time-dependent solver, as it refers to the previous equilibrium
+!! Removes the time-dependent solver and ends any multistep session, as they refer to the previous equilibrium
 !---------------------------------------------------------------------------------
 SUBROUTINE tokamaker_equil_set(tMaker_ptr,new_equil_ptr,eq_idx,error_str) BIND(C,NAME="tokamaker_equil_set")
 TYPE(c_ptr), VALUE, INTENT(in) :: tMaker_ptr !< Pointer to TokaMaker object
@@ -185,9 +185,8 @@ IF(ASSOCIATED(tMaker_obj%gs_td))THEN
   CALL tMaker_obj%gs_td%delete()
   DEALLOCATE(tMaker_obj%gs_td)
 END IF
-!---A multistep solver refers to the equilibrium being replaced
-IF(ASSOCIATED(tMaker_obj%gs_equils(eq_idx)%eq))CALL tMaker_obj%device%gs_solvers(eq_idx)%delete(tMaker_obj%device, &
-  tMaker_obj%gs_equils(eq_idx)%eq)
+!---The multistep solvers refer to the equilibrium being replaced
+CALL end_multistep_session(tMaker_obj)
 tMaker_obj%gs_equils(eq_idx)%eq=>new_equil
 END SUBROUTINE tokamaker_equil_set
 !---------------------------------------------------------------------------------
@@ -235,12 +234,13 @@ CHARACTER(KIND=c_char), OPTIONAL, INTENT(out) :: error_str(OFT_ERROR_SLEN) !< Er
 LOGICAL :: success
 !---Clear error flag
 IF(PRESENT(error_str))CALL copy_string('',error_str)
-IF(.NOT.ASSOCIATED(tMaker_obj%gs_equils(1)%eq))THEN
+!---Equilibria are allocated by tokamaker_setup
+success=ASSOCIATED(tMaker_obj%gs_equils)
+IF(success)success=ASSOCIATED(tMaker_obj%gs_equils(1)%eq)
+IF(.NOT.success)THEN
   IF(PRESENT(error_str))CALL copy_string('Equilibrium object not allocated',error_str)
-  success=.FALSE.
   RETURN
 END IF
-success=.TRUE.
 END FUNCTION tokamaker_require_equil
 !---------------------------------------------------------------------------------
 !> Require TokaMaker wrapper object to have TokaMaker time-dependent solver object allocated
@@ -294,6 +294,23 @@ IF(.NOT.device%free)THEN
   success=.FALSE.
 END IF
 END FUNCTION tokamaker_require_free
+!---------------------------------------------------------------------------------
+!> End the current multistep session (see @ref tokamaker_multistep), if one is in progress
+!!
+!! Frees the solver of each equilibrium and restarts the step count, so the next call to
+!! @ref tokamaker_multistep sets up new solvers from the state at that time.
+!---------------------------------------------------------------------------------
+SUBROUTINE end_multistep_session(tMaker_obj)
+TYPE(tokamaker_instance), INTENT(inout) :: tMaker_obj !< TokaMaker object
+INTEGER(i4) :: i
+tMaker_obj%step=1
+IF(.NOT.ASSOCIATED(tMaker_obj%device))RETURN
+IF(.NOT.ASSOCIATED(tMaker_obj%device%gs_solvers))RETURN
+DO i=1,tMaker_obj%n_eq
+  IF(tMaker_obj%device%gs_solvers(i)%initialized)CALL tMaker_obj%device%gs_solvers(i)%delete(tMaker_obj%device, &
+    tMaker_obj%gs_equils(i)%eq)
+END DO
+END SUBROUTINE end_multistep_session
 !---------------------------------------------------------------------------------
 !> Evaluate Green's function for axisymmetric toroidal current loop
 !---------------------------------------------------------------------------------
@@ -885,6 +902,8 @@ TYPE(tokamaker_instance), POINTER :: tMaker_obj
 IF(.NOT.tokamaker_ccast(tMaker_ptr,tMaker_obj,error_str))RETURN
 IF(.NOT.tokamaker_require_equil(tMaker_obj,error_str))RETURN
 IF(.NOT.tokamaker_require_mirror_lim(tMaker_obj%device,error_str))RETURN
+!---Multistep solvers are built from the previous state
+CALL end_multistep_session(tMaker_obj)
 IF(c_associated(rhs_source))THEN
   CALL c_f_pointer(rhs_source, rhs_tmp, [tMaker_obj%gs_equils(eq_idx)%eq%psi%n])
   CALL tMaker_obj%device%init_psi(tMaker_obj%gs_equils(eq_idx)%eq,ierr,curr_source=rhs_tmp)
@@ -892,39 +911,46 @@ ELSE
   CALL tMaker_obj%device%init_psi(tMaker_obj%gs_equils(eq_idx)%eq,ierr,r0=[r0,z0],a=a,kappa=kappa,delta=delta)
 END IF
 IF(ierr/=0)CALL copy_string(gs_err_reason(ierr),error_str)
-!---A multistep solver built from the previous state is stale: drop it and restart the step count
-CALL tMaker_obj%device%gs_solvers(eq_idx)%delete(tMaker_obj%device, tMaker_obj%gs_equils(eq_idx)%eq)
-tMaker_obj%step=1
 END SUBROUTINE tokamaker_init_psi
 !---------------------------------------------------------------------------------
 !> Check that an equilibrium solve (@ref tokamaker_solve or @ref tokamaker_lin_solve) can start
 !!
 !! @returns `.TRUE.` if the solve can proceed, otherwise `.FALSE.` with the reason in `error_str`
 !---------------------------------------------------------------------------------
-FUNCTION tokamaker_solve_ready(tMaker_obj,error_str) RESULT(ready)
+FUNCTION tokamaker_solve_ready(tMaker_obj,error_str,eq_idx) RESULT(ready)
 TYPE(tokamaker_instance), INTENT(inout) :: tMaker_obj !< TokaMaker object
 CHARACTER(KIND=c_char), INTENT(inout) :: error_str(OFT_ERROR_SLEN) !< Error string (empty if ready)
+INTEGER(i4), OPTIONAL, INTENT(in) :: eq_idx !< Equilibrium to check, named in the error (default: the first, not named)
 LOGICAL :: ready
-INTEGER(i4) :: ntargets
+INTEGER(i4) :: ntargets,k
 CHARACTER(LEN=256) :: missing
+CHARACTER(LEN=8) :: eq_str
+CHARACTER(LEN=:), ALLOCATABLE :: prefix
 ready=.FALSE.
 IF(.NOT.tokamaker_require_equil(tMaker_obj,error_str))RETURN
 IF(.NOT.tokamaker_require_mirror_lim(tMaker_obj%device,error_str))RETURN
+k=1
+prefix=''
+IF(PRESENT(eq_idx))THEN
+  k=eq_idx
+  WRITE(eq_str,'(I8)')eq_idx-1
+  prefix='Equilibrium '//TRIM(ADJUSTL(eq_str))//': '
+END IF
 !---Inputs the bootstrap profile needs (missing ones would abort inside the solve; a vacuum solve updates it too)
-IF(ASSOCIATED(tMaker_obj%gs_equils(1)%eq%I))THEN
-  SELECT TYPE(I=>torflux_unwrap(tMaker_obj%gs_equils(1)%eq%I))
+IF(ASSOCIATED(tMaker_obj%gs_equils(k)%eq%I))THEN
+  SELECT TYPE(I=>torflux_unwrap(tMaker_obj%gs_equils(k)%eq%I))
   TYPE IS(jphi_bs_flux_func)
-    missing=jphi_bs_missing_inputs(tMaker_obj%gs_equils(1)%eq)
+    missing=jphi_bs_missing_inputs(tMaker_obj%gs_equils(k)%eq)
     IF(LEN_TRIM(missing)>0)THEN
-      CALL copy_string('jphi-split-bootstrap profile requires '//TRIM(missing),error_str)
+      CALL copy_string(prefix//'jphi-split-bootstrap profile requires '//TRIM(missing),error_str)
       RETURN
     END IF
   END SELECT
 END IF
 IF(ANY(tMaker_obj%device%rcoils>0.d0).AND.(tMaker_obj%device%dt>0.d0))THEN
-  ntargets=tMaker_obj%gs_equils(1)%eq%isoflux_ntargets+tMaker_obj%gs_equils(1)%eq%flux_ntargets+tMaker_obj%gs_equils(1)%eq%saddle_ntargets
+  ntargets=tMaker_obj%gs_equils(k)%eq%isoflux_ntargets+tMaker_obj%gs_equils(k)%eq%flux_ntargets+tMaker_obj%gs_equils(k)%eq%saddle_ntargets
   IF(ntargets>0)THEN
-    CALL copy_string('Use of shape targets with time-dependence and Vcoils is not supported at this time',error_str)
+    CALL copy_string(prefix//'Use of shape targets with time-dependence and Vcoils is not supported at this time',error_str)
     RETURN
   END IF
 END IF
@@ -958,8 +984,11 @@ END SUBROUTINE tokamaker_solve
 !> Take one nonlinear step of every equilibrium
 !!
 !! The first call of a session sets up a solver for each equilibrium from its current state. The session
-!! ends, freeing the solvers, when every equilibrium converges on the same step, when a step fails, or
-!! when an equilibrium is initialized again (@ref tokamaker_init_psi) or replaced.
+!! ends, freeing the solvers (see @ref end_multistep_session), when every equilibrium converges on the same
+!! step or a step fails. Inputs that are only used to set up a solver also end it when they change: initial
+!! psi (@ref tokamaker_init_psi), a replaced equilibrium, the time step, the global, isoflux and saddle targets,
+!! and the settings. Flux targets, coil currents and regularization, and profiles are read on every step and
+!! can change during a session. The check that `Z0_target` is not combined with flux targets only runs at setup.
 !---------------------------------------------------------------------------------
 SUBROUTINE tokamaker_multistep(tMaker_ptr, sim_converged, error_str) BIND(C,NAME="tokamaker_multistep")
 TYPE(c_ptr), VALUE, INTENT(in) :: tMaker_ptr !< Pointer to TokaMaker object
@@ -971,7 +1000,9 @@ CHARACTER(LEN=8) :: eq_str
 TYPE(tokamaker_instance), POINTER :: tMaker_obj
 sim_converged=.FALSE.
 IF(.NOT.tokamaker_ccast(tMaker_ptr,tMaker_obj,error_str))RETURN
-IF(.NOT.tokamaker_solve_ready(tMaker_obj,error_str))RETURN
+DO i=1,tMaker_obj%n_eq
+  IF(.NOT.tokamaker_solve_ready(tMaker_obj,error_str,i))RETURN
+END DO
 sim_converged=.TRUE.
 DO i=1,tMaker_obj%n_eq
   step_err=0
@@ -984,23 +1015,26 @@ DO i=1,tMaker_obj%n_eq
     WRITE(eq_str,'(I8)')i-1
     CALL copy_string('Equilibrium '//TRIM(ADJUSTL(eq_str))//': '//TRIM(gs_err_reason(step_err)),error_str)
     sim_converged=.FALSE.
-    CALL end_session
+    CALL end_multistep_session(tMaker_obj)
     RETURN
   END IF
   sim_converged=sim_converged.AND.step_converged
 END DO
 tMaker_obj%step=tMaker_obj%step+1
-IF(sim_converged)CALL end_session
-CONTAINS
-!> Free the session's solvers and restart the step count (the next call starts a new session)
-SUBROUTINE end_session
-INTEGER(i4) :: k
-DO k=1,tMaker_obj%n_eq
-  CALL tMaker_obj%device%gs_solvers(k)%delete(tMaker_obj%device, tMaker_obj%gs_equils(k)%eq)
-END DO
-tMaker_obj%step=1
-END SUBROUTINE end_session
+IF(sim_converged)CALL end_multistep_session(tMaker_obj)
 END SUBROUTINE tokamaker_multistep
+!---------------------------------------------------------------------------------
+!> End the current multistep session, if one is in progress (see @ref end_multistep_session)
+!!
+!! Called before the equilibria are freed, as the solvers refer to them
+!---------------------------------------------------------------------------------
+SUBROUTINE tokamaker_end_multistep(tMaker_ptr,error_str) BIND(C,NAME="tokamaker_end_multistep")
+TYPE(c_ptr), VALUE, INTENT(in) :: tMaker_ptr !< Pointer to TokaMaker object
+CHARACTER(KIND=c_char), INTENT(out) :: error_str(OFT_ERROR_SLEN) !< Error string (empty if no error)
+TYPE(tokamaker_instance), POINTER :: tMaker_obj
+IF(.NOT.tokamaker_ccast(tMaker_ptr,tMaker_obj,error_str))RETURN
+CALL end_multistep_session(tMaker_obj)
+END SUBROUTINE tokamaker_end_multistep
 !---------------------------------------------------------------------------------
 !> Take one frozen-source step of the nonlinear solve from the current equilibrium
 !!
@@ -2289,6 +2323,7 @@ IF(.NOT.tokamaker_require_equil(tMaker_obj,error_str))RETURN
 IF(dt>0.d0)THEN
   IF(.NOT.tokamaker_require_free(tMaker_obj%device,error_str))RETURN
 END IF
+CALL end_multistep_session(tMaker_obj)
 tMaker_obj%device%dt=dt
 IF(dt>0.d0)THEN
   IF(.NOT.ASSOCIATED(tMaker_obj%device%psi_dt))CALL tMaker_obj%gs_equils(1)%eq%psi%new(tMaker_obj%device%psi_dt)
@@ -2360,6 +2395,7 @@ IF(ASSOCIATED(tMaker_obj%device%fe_rep))THEN
     RETURN
   END IF
 END IF
+CALL end_multistep_session(tMaker_obj)
 oft_env%pm=settings%pm
 tMaker_obj%device%free=settings%free_boundary
 tMaker_obj%device%target_weights(1)=settings%ffp_target_weight
@@ -2475,6 +2511,7 @@ CHARACTER(KIND=c_char), INTENT(out) :: error_str(OFT_ERROR_SLEN) !< Error string
 TYPE(tokamaker_instance), POINTER :: tMaker_obj
 IF(.NOT.tokamaker_ccast(tMaker_ptr,tMaker_obj,error_str))RETURN
 IF(.NOT.tokamaker_require_equil(tMaker_obj,error_str))RETURN
+CALL end_multistep_session(tMaker_obj)
 tMaker_obj%gs_equils(eq_idx)%eq%R0_target=R0_target
 tMaker_obj%gs_equils(eq_idx)%eq%Z0_target=Z0_target
 tMaker_obj%gs_equils(eq_idx)%eq%pax_target=pax_target*mu0
@@ -2522,6 +2559,7 @@ CHARACTER(KIND=c_char), INTENT(out) :: error_str(OFT_ERROR_SLEN) !< Error string
 TYPE(tokamaker_instance), POINTER :: tMaker_obj
 IF(.NOT.tokamaker_ccast(tMaker_ptr,tMaker_obj,error_str))RETURN
 IF(.NOT.tokamaker_require_equil(tMaker_obj,error_str))RETURN
+CALL end_multistep_session(tMaker_obj)
 IF(ASSOCIATED(tMaker_obj%gs_equils(eq_idx)%eq%isoflux_targets))DEALLOCATE(tMaker_obj%gs_equils(eq_idx)%eq%isoflux_targets)
 tMaker_obj%gs_equils(eq_idx)%eq%isoflux_ntargets=ntargets
 IF(ntargets>0)THEN
@@ -2600,6 +2638,7 @@ CHARACTER(KIND=c_char), INTENT(out) :: error_str(OFT_ERROR_SLEN) !< Error inform
 TYPE(tokamaker_instance), POINTER :: tMaker_obj
 IF(.NOT.tokamaker_ccast(tMaker_ptr,tMaker_obj,error_str))RETURN
 IF(.NOT.tokamaker_require_equil(tMaker_obj,error_str))RETURN
+CALL end_multistep_session(tMaker_obj)
 IF(ASSOCIATED(tMaker_obj%gs_equils(eq_idx)%eq%saddle_targets))DEALLOCATE(tMaker_obj%gs_equils(eq_idx)%eq%saddle_targets)
 tMaker_obj%gs_equils(eq_idx)%eq%saddle_ntargets=ntargets
 IF(ntargets>0)THEN

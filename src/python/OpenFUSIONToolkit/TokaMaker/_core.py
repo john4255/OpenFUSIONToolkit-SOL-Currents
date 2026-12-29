@@ -418,6 +418,11 @@ class TokaMaker():
         '''
         if not self._tMaker_ptr:
             return # Nothing to do
+        # Multistep solvers refer to the equilibria, so free them first
+        error_string = self._oft_env.get_c_errorbuff()
+        tokamaker_end_multistep(self._tMaker_ptr,error_string)
+        if error_string.value != b'':
+            raise Exception(error_string.value)
         for equil in list(self._equilibria):
             equil._invalidate()
         for equil in self._tMaker_equil:

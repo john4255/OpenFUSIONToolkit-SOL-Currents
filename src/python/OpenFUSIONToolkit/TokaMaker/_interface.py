@@ -149,6 +149,10 @@ tokamaker_lin_solve = ctypes_subroutine(oftpy_lib.tokamaker_lin_solve,
 tokamaker_multistep = ctypes_subroutine(oftpy_lib.tokamaker_multistep,
     [c_void_p, c_bool_ptr, c_char_p])
 
+# tokamaker_end_multistep(tMaker_ptr,error_str)
+tokamaker_end_multistep = ctypes_subroutine(oftpy_lib.tokamaker_end_multistep,
+    [c_void_p, c_char_p])
+
 # tokamaker_vac_solve(tMaker_ptr,psi_in,rhs_source,error_str)
 tokamaker_vac_solve = ctypes_subroutine(oftpy_lib.tokamaker_vac_solve,
     [c_void_p, ctypes_numpy_array(float64,1), c_double_ptr,  c_char_p])
