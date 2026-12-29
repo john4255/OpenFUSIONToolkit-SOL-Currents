@@ -21,6 +21,7 @@ class tokamaker_settings_cstruct(c_struct):
                 ("maxits", c_int),
                 ("mode", c_int),
                 ("trace_type", c_int),
+                ("lcfs_rule", c_int),
                 ("urf", c_double),
                 ("nl_tol", c_double),
                 ("rmin", c_double),
@@ -140,7 +141,11 @@ tokamaker_init_psi = ctypes_subroutine(oftpy_lib.tokamaker_init_psi,
 tokamaker_solve = ctypes_subroutine(oftpy_lib.tokamaker_solve,
     [c_void_p, c_bool, c_int_ptr, c_char_p])
 
-# tokamaker_multistep(tMaker_ptr,error_str)
+# tokamaker_lin_solve(tMaker_ptr,error_str)
+tokamaker_lin_solve = ctypes_subroutine(oftpy_lib.tokamaker_lin_solve,
+    [c_void_p, c_char_p])
+
+# tokamaker_multistep(tMaker_ptr,sim_converged,error_str)
 tokamaker_multistep = ctypes_subroutine(oftpy_lib.tokamaker_multistep,
     [c_void_p, c_bool_ptr, c_char_p])
 
@@ -152,9 +157,10 @@ tokamaker_vac_solve = ctypes_subroutine(oftpy_lib.tokamaker_vac_solve,
 tokamaker_setup_td = ctypes_subroutine(oftpy_lib.tokamaker_setup_td,
     [c_void_p, c_double, c_double, c_double, c_bool, c_char_p])
 
-# tokamaker_eig_td(tMaker_equil_ptr,omega,neigs,eigs,eig_vecs,include_bounds,eta_plasma,pm,error_str)
+# tokamaker_eig_td(tMaker_equil_ptr,omega,neigs,eigs,eig_vecs,include_bounds,eta_plasma,nrho,rho_prof,grad_floor,flux_constraint,pm,error_str)
 tokamaker_eig_td = ctypes_subroutine(oftpy_lib.tokamaker_eig_td,
-    [c_void_p, c_double, c_int, ctypes_numpy_array(numpy.float64,2), ctypes_numpy_array(numpy.float64,2), c_bool, c_double, c_bool, c_char_p])
+    [c_void_p, c_double, c_int, ctypes_numpy_array(numpy.float64,2), ctypes_numpy_array(numpy.float64,2), c_bool, c_double,
+     c_int, ctypes_numpy_array(numpy.float64,2), c_double, c_bool, c_bool, c_char_p])
 
 # tokamaker_eig_wall(tMaker_ptr,neigs,eigs,eig_vecs,pm,error_str)
 tokamaker_eig_wall = ctypes_subroutine(oftpy_lib.tokamaker_eig_wall,
@@ -171,7 +177,11 @@ tokamaker_get_mesh = ctypes_subroutine(oftpy_lib.tokamaker_get_mesh,
 
 # tokamaker_get_limiter(tMaker_ptr,np,r_loc,nloops,loop_ptr,error_str)
 tokamaker_get_limiter = ctypes_subroutine(oftpy_lib.tokamaker_get_limiter,
-    [c_void_p, c_int_ptr, c_double_ptr_ptr, c_int_ptr, c_int_ptr_ptr, c_char_p])
+    [c_void_p, c_int_ptr, ctypes_numpy_array(numpy.float64,2), c_int_ptr, ctypes_numpy_array(numpy.int32,1), c_char_p])
+
+# tokamaker_set_limiter_pts(tMaker_ptr,npts,pts,error_str)
+tokamaker_set_limiter_pts = ctypes_subroutine(oftpy_lib.tokamaker_set_limiter_pts,
+    [c_void_p, c_int, ctypes_numpy_array(numpy.float64,2), c_char_p])
 
 # tokamaker_get_psi(tMaker_equil_ptr,psi_vals,psi_lim,psi_max,error_str)
 tokamaker_get_psi = ctypes_subroutine(oftpy_lib.tokamaker_get_psi,
@@ -209,13 +219,21 @@ tokamaker_get_coil_currents = ctypes_subroutine(oftpy_lib.tokamaker_get_coil_cur
 tokamaker_get_plasma_Lmat = ctypes_subroutine(oftpy_lib.tokamaker_get_plasma_Lmat,
     [c_void_p, ctypes_numpy_array(numpy.float64,1), c_char_p])
 
+# tokamaker_plasma_cell_fraction(tMaker_equil_ptr,nc,frac,error_str) (testing and diagnostics)
+tokamaker_plasma_cell_fraction = ctypes_subroutine(oftpy_lib.tokamaker_plasma_cell_fraction,
+    [c_void_p, c_int, ctypes_numpy_array(numpy.float64,1), c_char_p])
+
 # tokamaker_get_refs(tMaker_equil_ptr,o_point,lim_point,x_points,diverted,plasma_bounds,ffp_scale,p_scale,has_plasma,error_str)
 tokamaker_get_refs = ctypes_subroutine(oftpy_lib.tokamaker_get_refs,
     [c_void_p, c_double_ptr_ptr, c_double_ptr_ptr, c_double_ptr_ptr, c_bool_ptr_ptr, c_double_ptr_ptr, c_double_ptr_ptr,  c_double_ptr_ptr, c_bool_ptr_ptr, c_char_p])
 
-# tokamaker_trace_surf(tMaker_ptr,psi_surf,points,npoints,error_str)
+# tokamaker_trace_surf(tMaker_equil_ptr,psi_surf,maxpoints,points,npoints,error_str)
 tokamaker_trace_surf = ctypes_subroutine(oftpy_lib.tokamaker_trace_surf,
-    [c_void_p, c_double, c_double_ptr_ptr, c_int_ptr, c_char_p])
+    [c_void_p, c_double, c_int, ctypes_numpy_array(numpy.float64,2), c_int_ptr, c_char_p])
+
+# tokamaker_trace_fl(tMaker_equil_ptr,psi_start,pt,direction,maxsteps,points,npoints,status,error_str)
+tokamaker_trace_fl = ctypes_subroutine(oftpy_lib.tokamaker_trace_fl,
+    [c_void_p, c_double_ptr, ctypes_numpy_array(numpy.float64,1), c_int, c_int, ctypes_numpy_array(numpy.float64,2), c_int_ptr, c_int_ptr, c_char_p])
 
 # tokamaker_get_q(tMaker_equil_ptr,npsi,psi_q,qvals,ravgs,dl,rbounds,zbounds,error_str)
 tokamaker_get_q = ctypes_subroutine(oftpy_lib.tokamaker_get_q,
@@ -252,7 +270,7 @@ tokamaker_get_profs = ctypes_subroutine(oftpy_lib.tokamaker_get_profs,
 
 # tokamaker_get_vfixed(tMaker_equil_ptr,npts,pts,fluxes,error_str)
 tokamaker_get_vfixed = ctypes_subroutine(oftpy_lib.tokamaker_get_vfixed,
-    [c_void_p, c_int_ptr, c_double_ptr_ptr, c_double_ptr_ptr, c_char_p])
+    [c_void_p, c_int_ptr, ctypes_numpy_array(numpy.float64,2), ctypes_numpy_array(numpy.float64,1), c_char_p])
 
 # tokamaker_get_field_eval(tMaker_equil_ptr,imode,int_obj,error_str)
 tokamaker_get_field_eval = ctypes_subroutine(oftpy_lib.tokamaker_get_field_eval,
@@ -286,6 +304,10 @@ tokamaker_set_mirror_slosh = ctypes_subroutine(oftpy_lib.tokamaker_set_mirror_sl
 # tokamaker_set_targets(tMaker_ptr,ip_target,ip_ratio_target,pax_target,estore_target,dflux_target,R0_target,Z0_target,eq_idx,error_str)
 tokamaker_set_targets = ctypes_subroutine(oftpy_lib.tokamaker_set_targets,
     [c_void_p, c_double, c_double, c_double, c_double, c_double, c_double, c_double, c_int, c_char_p])
+
+# tokamaker_get_targets(tMaker_ptr,targets,error_str)
+tokamaker_get_targets = ctypes_subroutine(oftpy_lib.tokamaker_get_targets,
+    [c_void_p, ctypes_numpy_array(numpy.float64,1), c_char_p])
 
 # tokamaker_set_isoflux(tMaker_ptr,targets,ref_points,weights,ntargets,grad_wt_lim,error_str)
 tokamaker_set_isoflux = ctypes_subroutine(oftpy_lib.tokamaker_set_isoflux,
@@ -328,9 +350,11 @@ tokamaker_save_eqdsk = ctypes_subroutine(oftpy_lib.tokamaker_save_eqdsk,
     [c_void_p, c_char_p, c_int, c_int, ctypes_numpy_array(numpy.float64,1), ctypes_numpy_array(numpy.float64,1), c_char_p,
      c_double, c_double, c_bool, c_char_p, c_double, c_int, c_char_p])
 
-# tokamaker_save_ifile(tMaker_equil_ptr,filename,npsi,ntheta,psi_pad,lcfs_press,pack_lcfs,single_prec,profile_derivs,psi_bounds,axis_pack,error_str)
+# tokamaker_save_ifile(tMaker_equil_ptr,filename,npsi,ntheta,psi_pad,lcfs_press,pack_lcfs,single_prec,profile_derivs,psi_bounds,axis_pack,
+#                      theta_mode,adapt_wt,npsi_nodes,psi_nodes,error_str)
 tokamaker_save_ifile = ctypes_subroutine(oftpy_lib.tokamaker_save_ifile,
-    [c_void_p, c_char_p, c_int, c_int, c_double, c_double, c_bool, c_bool, c_bool, c_bool, c_double, c_char_p])
+    [c_void_p, c_char_p, c_int, c_int, c_double, c_double, c_bool, c_bool, c_bool, c_bool, c_double,
+     c_int, c_double, c_int, ctypes_numpy_array(numpy.float64,1), c_char_p])
 
 # tokamaker_save_mug(tMaker_equil_ptr,filename,error_str)
 tokamaker_save_mug = ctypes_subroutine(oftpy_lib.tokamaker_save_mug,
@@ -352,10 +376,11 @@ tokamaker_set_coil_current_dist = ctypes_subroutine(oftpy_lib.tokamaker_set_coil
 
 class TokaMaker_field_interpolator():
     '''! Interpolation class for Grad-Shafranov fields'''
-    def __init__(self,tMaker_equil_obj,int_obj,int_type,dim,fbary_tol=1.E-8):
+    def __init__(self,equil,int_obj,int_type,dim,fbary_tol=1.E-8):
         '''! Initialize interpolation object
 
-        @param tMaker_equil_obj Address of Fortran TokaMaker equilibrium object
+        @param equil TokaMaker equilibrium object (See @ref OpenFUSIONToolkit.TokaMaker._core.TokaMaker_equilibrium "TokaMaker_equilibrium"),
+        kept while this object exists as the Fortran interpolation object uses its fields
         @param int_obj Address of Fortran interpolation object
         @param int_type Interpolation type (see @ref TokaMaker.TokaMaker.get_field_eval "get_field_eval")
         @param dim Dimension of vector field
@@ -368,7 +393,7 @@ class TokaMaker_field_interpolator():
         else:
             self._dim_eval = dim
         self.val = numpy.zeros((self._dim_eval,), dtype=numpy.float64)
-        self._tMaker_equil_obj = tMaker_equil_obj
+        self._equil = equil
         self._int_obj = int_obj
         self.fbary_tol = fbary_tol
 
@@ -376,7 +401,8 @@ class TokaMaker_field_interpolator():
         '''Destroy underlying interpolation object'''
         pts_eval = numpy.zeros((1,1), dtype=numpy.float64)
         vals_out = numpy.zeros((1,1), dtype=numpy.float64)
-        tokamaker_apply_field_eval(self._tMaker_equil_obj,self._int_obj,-self.int_type,pts_eval,1,self.fbary_tol,self._dim_eval,vals_out)
+        # The equilibrium is not needed here and may already be invalid (eg. after `TokaMaker.reset()`)
+        tokamaker_apply_field_eval(c_void_p(),self._int_obj,-self.int_type,pts_eval,1,self.fbary_tol,self._dim_eval,vals_out)
 
     def eval(self,pts):
         '''! Evaluate field at a given location
@@ -395,7 +421,7 @@ class TokaMaker_field_interpolator():
         pts_eval = numpy.zeros((npts,3), dtype=numpy.float64)
         pts_eval[:,:2] = pts
         vals_out = numpy.zeros((npts,self._dim_eval), dtype=numpy.float64)
-        tokamaker_apply_field_eval(self._tMaker_equil_obj,self._int_obj,self.int_type,pts_eval,npts,self.fbary_tol,self._dim_eval,vals_out)
+        tokamaker_apply_field_eval(self._equil.c_ptr,self._int_obj,self.int_type,pts_eval,npts,self.fbary_tol,self._dim_eval,vals_out)
         if in_1d:
             return vals_out[0,:self.dim].copy()
         else:

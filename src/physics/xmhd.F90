@@ -439,7 +439,7 @@ CONTAINS
 !! | `me_factor=100`    | Electron mass factor | real |
 !! | `te_factor=1`      | Electron temperature factor (single temperature) | real |
 !! | `xmhd_prefreq=30`  | Frequency of full preconditioner update | int |
-!! | `xmhd_monitor_div=F` | Monitor divergence error | bool |
+!! | `xmhd_monitor_div=F` | Monitor divergence error (\f$ \nabla \cdot B \f$ and normal jump of B across internal faces) | bool |
 !! | `xmhd_mfnk=F`      | Use Matrix-Free NL solve | bool |
 !! | `nl_update=2`      | Update the preconditioner when a matrix-free NL solve takes at least this many iterations | int |
 !! | `vel_scale=-1`     | Velocity scaling factor (<0 for automatic Alfven-balanced scaling \f$ (\mu_0 n_0 m_i)^{-1/2} \f$, balancing the \f$ B \f$-\f$ V \f$ off-diagonal Jacobian blocks at \f$ v_A \f$) | real |
@@ -904,7 +904,8 @@ nksolver%its=30
 nksolver%atol=nl_tol
 nksolver%rtol=1.d-20 ! Disable relative tolerance
 IF(xmhd_mfnk)THEN
-  nksolver%J_update=>xmhd_mfnk_update
+  !---The matrix-free operator differences `nksolver%A` itself, so the value from the Newton solver is reused
+  nksolver%J_update_fval=>xmhd_mfnk_update
   nksolver%up_freq=1
 ELSE
   nksolver%J_update=>xmhd_set_ops
@@ -4335,10 +4336,11 @@ end subroutine xmhd_set_level
 !------------------------------------------------------------------------------
 !> Update Jacobian matrices on all levels with new fields
 !------------------------------------------------------------------------------
-subroutine xmhd_mfnk_update(uin)
+subroutine xmhd_mfnk_update(uin,fin)
 class(oft_vector), target, intent(inout) :: uin !< Current field
+class(oft_vector), target, intent(inout) :: fin !< Non-linear function evaluated at `uin`
 IF(oft_debug_print(1))write(*,*)'Updating xMHD MF-Jacobian'
-CALL mfmat%update(uin)
+CALL mfmat%update(uin,fin)
 END SUBROUTINE xmhd_mfnk_update
 !------------------------------------------------------------------------------
 !> Setup interpolator for xMHD solution fields
