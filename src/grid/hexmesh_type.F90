@@ -103,7 +103,7 @@ REAL(r8), PRIVATE :: active_pt(3) = 0.d0 !< Active point for high order find_cel
 !$omp threadprivate(active_mesh,active_cell,active_pt)
 !
 PUBLIC hex_3d_grid, hex_grid_forient, hex_get_bary, hex_get_bary_gop, hex_get_bary_cgop
-PUBLIC hex_bary_pfcoords, hex_bary_efcoords, hex_bary_ecoords, hex_bary_fcoords, hex_face_dist
+PUBLIC hex_bary_pfcoords, hex_bary_efcoords, hex_bary_ecoords, hex_bary_fcoords, hex_face_dist, hex_bary_map
 CONTAINS
 !------------------------------------------------------------------------------
 !> Get the signed distance (in logical space) of a point inside each face of a hexahedron
@@ -785,9 +785,7 @@ END IF
 CALL hexmesh_g2inv(jac,g2op)
 end subroutine hexmesh_hessian
 !---------------------------------------------------------------------------------
-!> Compute the surface normal vector for a given face on a cell
-!!
-!! If face is not a global boundary face the function returns with `norm = 0`
+!> Compute the surface normal vector (outward from the cell) for a given face on a cell
 !!
 !! @note The logical position in the cell must be on the chosen face for this
 !! subroutine, else an error will be thrown
