@@ -185,6 +185,9 @@ IF(ASSOCIATED(tMaker_obj%gs_td))THEN
   CALL tMaker_obj%gs_td%delete()
   DEALLOCATE(tMaker_obj%gs_td)
 END IF
+!---A multistep solver refers to the equilibrium being replaced
+IF(ASSOCIATED(tMaker_obj%gs_equils(eq_idx)%eq))CALL tMaker_obj%device%gs_solvers(eq_idx)%delete(tMaker_obj%device, &
+  tMaker_obj%gs_equils(eq_idx)%eq)
 tMaker_obj%gs_equils(eq_idx)%eq=>new_equil
 END SUBROUTINE tokamaker_equil_set
 !---------------------------------------------------------------------------------
@@ -876,7 +879,7 @@ REAL(c_double), VALUE, INTENT(in) :: delta !< Triangularity
 TYPE(c_ptr), VALUE, INTENT(in) :: rhs_source !< Current source term (optional)
 INTEGER(i4), VALUE, INTENT(in) :: eq_idx
 CHARACTER(KIND=c_char), INTENT(out) :: error_str(OFT_ERROR_SLEN) !< Error string (empty if no error)
-INTEGER(i4) :: ierr,setup_ierr
+INTEGER(i4) :: ierr
 REAL(8), POINTER, DIMENSION(:) :: rhs_tmp
 TYPE(tokamaker_instance), POINTER :: tMaker_obj
 IF(.NOT.tokamaker_ccast(tMaker_ptr,tMaker_obj,error_str))RETURN
@@ -889,8 +892,9 @@ ELSE
   CALL tMaker_obj%device%init_psi(tMaker_obj%gs_equils(eq_idx)%eq,ierr,r0=[r0,z0],a=a,kappa=kappa,delta=delta)
 END IF
 IF(ierr/=0)CALL copy_string(gs_err_reason(ierr),error_str)
-CALL tMaker_obj%device%gs_solvers(eq_idx)%setup(tMaker_obj%device, tMaker_obj%gs_equils(eq_idx)%eq, setup_ierr)
-IF((ierr==0).AND.(setup_ierr/=0))CALL copy_string(gs_err_reason(setup_ierr),error_str)
+!---A multistep solver built from the previous state is stale: drop it and restart the step count
+CALL tMaker_obj%device%gs_solvers(eq_idx)%delete(tMaker_obj%device, tMaker_obj%gs_equils(eq_idx)%eq)
+tMaker_obj%step=1
 END SUBROUTINE tokamaker_init_psi
 !---------------------------------------------------------------------------------
 !> Check that an equilibrium solve (@ref tokamaker_solve or @ref tokamaker_lin_solve) can start
@@ -947,33 +951,55 @@ tMaker_obj%device%timing=0.d0
 CALL tMaker_obj%device%solve(tMaker_obj%gs_equils(1)%eq,ierr)
 IF(vacuum)tMaker_obj%gs_equils(1)%eq%has_plasma=vac_save
 IF(ierr/=0)CALL copy_string(gs_err_reason(ierr),error_str)
-! Set nonlinear iteration count on GS Solver object
-nl_its=tMaker_obj%device%gs_solvers(1)%nl_its
+! Nonlinear iteration count of the solve
+nl_its=tMaker_obj%device%nl_its
 END SUBROUTINE tokamaker_solve
-
+!---------------------------------------------------------------------------------
+!> Take one nonlinear step of every equilibrium
+!!
+!! The first call of a session sets up a solver for each equilibrium from its current state. The session
+!! ends, freeing the solvers, when every equilibrium converges on the same step, when a step fails, or
+!! when an equilibrium is initialized again (@ref tokamaker_init_psi) or replaced.
+!---------------------------------------------------------------------------------
 SUBROUTINE tokamaker_multistep(tMaker_ptr, sim_converged, error_str) BIND(C,NAME="tokamaker_multistep")
 TYPE(c_ptr), VALUE, INTENT(in) :: tMaker_ptr !< Pointer to TokaMaker object
-LOGICAL(c_bool), INTENT(out) :: sim_converged
+LOGICAL(c_bool), INTENT(out) :: sim_converged !< Did every equilibrium converge on this step?
 CHARACTER(KIND=c_char), INTENT(out) :: error_str(OFT_ERROR_SLEN) !< Error string (empty if no error)
-INTEGER(i4) :: step_err
-INTEGER(i4) :: i
-TYPE(gs_equil) :: myeq
-LOGICAL :: step_converged = .FALSE.
+INTEGER(i4) :: i,step_err
+LOGICAL :: step_converged
+CHARACTER(LEN=8) :: eq_str
 TYPE(tokamaker_instance), POINTER :: tMaker_obj
-step_err = 0
-
+sim_converged=.FALSE.
 IF(.NOT.tokamaker_ccast(tMaker_ptr,tMaker_obj,error_str))RETURN
-sim_converged = .TRUE.
-
-DO i=1, tMaker_obj%n_eq
-  CALL tMaker_obj%device%gs_solvers(i)%step(tMaker_obj%device, tMaker_obj%gs_equils(i)%eq, tMaker_obj%step, step_converged, step_err)
-  sim_converged = sim_converged.AND.step_converged
-  IF(step_err /= 0)THEN
-    print *, 'Error=', step_err
-    CALL copy_string('Error in GS solver step.',error_str)
+IF(.NOT.tokamaker_solve_ready(tMaker_obj,error_str))RETURN
+sim_converged=.TRUE.
+DO i=1,tMaker_obj%n_eq
+  step_err=0
+  !---Solvers are set up on the first step of a session, from the state at that time
+  IF(.NOT.tMaker_obj%device%gs_solvers(i)%initialized)CALL tMaker_obj%device%gs_solvers(i)%setup( &
+    tMaker_obj%device, tMaker_obj%gs_equils(i)%eq, step_err)
+  IF(step_err==0)CALL tMaker_obj%device%gs_solvers(i)%step(tMaker_obj%device, tMaker_obj%gs_equils(i)%eq, &
+    tMaker_obj%step, step_converged, step_err)
+  IF(step_err/=0)THEN
+    WRITE(eq_str,'(I8)')i-1
+    CALL copy_string('Equilibrium '//TRIM(ADJUSTL(eq_str))//': '//TRIM(gs_err_reason(step_err)),error_str)
+    sim_converged=.FALSE.
+    CALL end_session
+    RETURN
   END IF
+  sim_converged=sim_converged.AND.step_converged
 END DO
-tMaker_obj%step = tMaker_obj%step + 1
+tMaker_obj%step=tMaker_obj%step+1
+IF(sim_converged)CALL end_session
+CONTAINS
+!> Free the session's solvers and restart the step count (the next call starts a new session)
+SUBROUTINE end_session
+INTEGER(i4) :: k
+DO k=1,tMaker_obj%n_eq
+  CALL tMaker_obj%device%gs_solvers(k)%delete(tMaker_obj%device, tMaker_obj%gs_equils(k)%eq)
+END DO
+tMaker_obj%step=1
+END SUBROUTINE end_session
 END SUBROUTINE tokamaker_multistep
 !---------------------------------------------------------------------------------
 !> Take one frozen-source step of the nonlinear solve from the current equilibrium

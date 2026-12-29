@@ -3176,7 +3176,8 @@ class(gs_factory), intent(inout) :: self !< G-S factory/device object
 class(gs_equil), intent(inout) :: equil !< G-S equilibrium object
 integer(i4), optional, intent(out) :: ierr !< Error flag
 integer(i4) :: step_err
-logical :: converged = .FALSE.
+logical :: converged
+TYPE(oft_gs_solver) :: solver !< Solver state for this solve only (persistent solvers are for @ref tokamaker_multistep)
 integer(i4) :: i
 CHARACTER(LEN=80) :: err_reason
 IF(PRESENT(ierr))ierr = 0
@@ -3186,7 +3187,7 @@ IF(oft_env%pm)THEN
   WRITE(*,'(2A)')oft_indent,'Starting non-linear GS solver (update)'
   CALL oft_increase_indent
 END IF
-! CALL self%gs_solvers(1)%setup(self, equil, step_err)
+CALL solver%setup(self, equil, step_err)
 IF(step_err/=0)THEN ! Solver was not set up (eg. non-finite initial flux), nothing to clean up
   IF(oft_env%pm)CALL oft_decrease_indent
   IF(PRESENT(ierr))THEN
@@ -3198,10 +3199,10 @@ IF(step_err/=0)THEN ! Solver was not set up (eg. non-finite initial flux), nothi
   RETURN
 END IF
 DO i=1,self%maxits
-  CALL self%gs_solvers(1)%step(self, equil, i, converged, step_err)
+  CALL solver%step(self, equil, i, converged, step_err)
   IF(oft_env%pm)THEN
     WRITE(*,'(A,I4,6ES12.4)')oft_indent,i,equil%ffp_scale,equil%p_scale, &
-        SQRT(self%gs_solvers(1)%nl_res),equil%o_point(1),equil%o_point(2),equil%vcontrol_val/mu0
+        SQRT(solver%nl_res),equil%o_point(1),equil%o_point(2),equil%vcontrol_val/mu0
   END IF
   IF(step_err /= 0)THEN
     IF(PRESENT(ierr))THEN
@@ -3214,23 +3215,23 @@ DO i=1,self%maxits
   IF(converged)THEN
     !---Output
     IF(self%save_visit.AND.self%plot_final)THEN
-      self%gs_solvers(1)%eq_count=self%gs_solvers(1)%eq_count+1
-      CALL self%xdmf%add_timestep(REAL(self%gs_solvers(1)%eq_count,8))
-      CALL equil%psi%get_local(self%gs_solvers(1)%vals_tmp)
+      solver%eq_count=solver%eq_count+1
+      CALL self%xdmf%add_timestep(REAL(solver%eq_count,8))
+      CALL equil%psi%get_local(solver%vals_tmp)
       IF(equil%plasma_bounds(1)<-1.d98)THEN
-        CALL self%fe_rep%mesh%save_vertex_scalar(self%gs_solvers(1)%vals_tmp,self%xdmf,'Psi')
+        CALL self%fe_rep%mesh%save_vertex_scalar(solver%vals_tmp,self%xdmf,'Psi')
       ELSE
-        CALL self%fe_rep%mesh%save_vertex_scalar(self%gs_solvers(1)%vals_tmp-equil%plasma_bounds(1),self%xdmf,'Psi')
+        CALL self%fe_rep%mesh%save_vertex_scalar(solver%vals_tmp-equil%plasma_bounds(1),self%xdmf,'Psi')
       END IF
-      CALL self%gs_solvers(1)%psi_vac%get_local(self%gs_solvers(1)%vals_tmp)
-      CALL self%fe_rep%mesh%save_vertex_scalar(self%gs_solvers(1)%vals_tmp,self%xdmf,'Psi_vac')
-      CALL self%gs_solvers(1)%psi_eddy%get_local(self%gs_solvers(1)%vals_tmp)
-      CALL self%fe_rep%mesh%save_vertex_scalar(self%gs_solvers(1)%vals_tmp,self%xdmf,'Psi_eddy')
-      CALL self%gs_solvers(1)%psi_vcont%get_local(self%gs_solvers(1)%vals_tmp)
-      self%gs_solvers(1)%vals_tmp=self%gs_solvers(1)%vals_tmp*equil%vcontrol_val
-      CALL self%fe_rep%mesh%save_vertex_scalar(self%gs_solvers(1)%vals_tmp,self%xdmf,'Psi_vcont')
+      CALL solver%psi_vac%get_local(solver%vals_tmp)
+      CALL self%fe_rep%mesh%save_vertex_scalar(solver%vals_tmp,self%xdmf,'Psi_vac')
+      CALL solver%psi_eddy%get_local(solver%vals_tmp)
+      CALL self%fe_rep%mesh%save_vertex_scalar(solver%vals_tmp,self%xdmf,'Psi_eddy')
+      CALL solver%psi_vcont%get_local(solver%vals_tmp)
+      solver%vals_tmp=solver%vals_tmp*equil%vcontrol_val
+      CALL self%fe_rep%mesh%save_vertex_scalar(solver%vals_tmp,self%xdmf,'Psi_vcont')
     END IF
-    self%timing(1)=self%timing(1)+(omp_get_wtime()-self%gs_solvers(1)%t0)
+    self%timing(1)=self%timing(1)+(omp_get_wtime()-solver%t0)
     ! CALL oft_decrease_indent
     IF(oft_env%pm)THEN
       WRITE(*,*)'Timing:',self%timing(1)
@@ -3246,21 +3247,21 @@ END DO
 IF(oft_env%pm)CALL oft_decrease_indent
 IF(i>self%maxits)THEN
   step_err=-1
-  IF(self%gs_solvers(1)%dflux_limited)CALL oft_warn("gs_solve: diamagnetic flux target not reached, it may require "// &
+  IF(solver%dflux_limited)CALL oft_warn("gs_solve: diamagnetic flux target not reached, it may require "// &
     "F^2 < 0 in the plasma or depend on a zero F*F' profile")
-  IF(self%gs_solvers(1)%tmap_fails>0)step_err=-9 ! Ran out of iterations on a stale toroidal flux map
+  IF(solver%tmap_fails>0)step_err=-9 ! Ran out of iterations on a stale toroidal flux map
   IF(equil%prof_failed)step_err=-10
   IF(PRESENT(ierr))ierr=step_err
-  self%gs_solvers(1)%nl_its=-self%maxits
-  self%gs_solvers(1)%ierr=step_err
+  solver%nl_its=-self%maxits
+  solver%ierr=step_err
   err_reason=gs_err_reason(step_err)
   WRITE(*,'(3A)')oft_indent,'Equilibrium solve Failed: ',TRIM(err_reason)
 END IF
 IF(equil%x_cut_skipped)CALL oft_warn('X-point core axis more than 60 degrees from O - X, second cut skipped')
 !---Report the result on the device, where callers read it
-self%nl_its=self%gs_solvers(1)%nl_its
+self%nl_its=solver%nl_its
 self%ierr=step_err
-! CALL self%gs_solvers(1)%delete(self, equil)
+CALL solver%delete(self, equil)
 end subroutine gs_solve
 !------------------------------------------------------------------------------
 !> Compute one frozen-source step of the nonlinear Grad-Shafranov solve
