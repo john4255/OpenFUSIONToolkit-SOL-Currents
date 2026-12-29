@@ -174,10 +174,13 @@ end type gs_ani_press
 TYPE :: oft_gs_solver
   ! class(gs_factory) :: factory !< G-S factory/device object
   ! class(gs_equil) :: equil !< G-S equilibrium object
-  class(oft_vector), pointer :: rhs,rhs_bc,psip,psiin,psi_bc,psi_eddy,psi_dt
-  class(oft_vector), pointer :: tmp_vec,psi_ffp,psi_press,psi_vac,psi_vcont,psi_aug,tmp_aug
+  LOGICAL :: initialized = .FALSE. !< Set up by @ref create_gs_solver and not yet destroyed?
+  CLASS(oft_vector), POINTER :: rhs => NULL(),rhs_bc => NULL(),psip => NULL(),psiin => NULL()
+  CLASS(oft_vector), POINTER :: psi_bc => NULL(),psi_eddy => NULL(),psi_dt => NULL()
+  CLASS(oft_vector), POINTER :: tmp_vec => NULL(),psi_ffp => NULL(),psi_press => NULL(),psi_vac => NULL()
+  CLASS(oft_vector), POINTER :: psi_vcont => NULL(),psi_aug => NULL(),tmp_aug => NULL()
   type(oft_vector_ptr) :: param_psi(2)
-  real(r8), pointer, DIMENSION(:) :: vals_tmp
+  REAL(r8), POINTER, DIMENSION(:) :: vals_tmp => NULL()
   type(oft_lag_bginterp) :: psi_geval
   real(8) :: goptmp(3,3),pt(2),v,pmax,pmin,dpnorm,curr
   real(8) :: opoint(2),R0_in,f(3),Z0_in,Z0_tmp,estored
@@ -186,7 +189,7 @@ TYPE :: oft_gs_solver
   REAL(r8) :: f_quad(2) = 0.d0 !< Range of the F*F' profile function at the source quadrature points
   REAL(8) :: R0_tmp,R0_hist(2),gpsi0(3),gpsi1(3),gpsi2(3),t0,t1
   REAL(8) :: param_mat(3,3),mat_save(2,2),param_vec(3),param_rhs(3)
-  REAL(r8), POINTER :: saddle_save(:,:)
+  REAL(r8), POINTER :: saddle_save(:,:) => NULL()
   integer(i4) :: i,ii,j,k,cell
   integer(i4) :: nl_its,ierr
   integer(i4) :: eq_count = 0
@@ -2380,6 +2383,7 @@ LOGICAL, OPTIONAL, INTENT(in) :: lin_step !< Set up for a single frozen-source s
 integer(i4) :: j
 CHARACTER(LEN=80) :: err_reason
 IF(PRESENT(ierr))ierr=0
+IF(self%initialized)CALL self%delete(factory,equil)
 !---A frozen-source step is one iteration from the current state, without relaxation or output
 self%lin_step=.FALSE.
 IF(PRESENT(lin_step))self%lin_step=lin_step
@@ -2544,14 +2548,14 @@ IF(((equil%R0_target>0.d0).OR.(equil%Z0_target>-1.d98)).AND.ALL(factory%target_w
   IF(equil%saddle_ntargets>1)equil%saddle_targets(:,1:equil%saddle_ntargets-1)=self%saddle_save
   equil%saddle_targets(3,equil%saddle_ntargets)=factory%target_weights(3)
 END IF
-! IF(.NOT.ASSOCIATED(self%psip))CALL equil%psi%new(psip)
+self%initialized=.TRUE.
 end subroutine create_gs_solver
 
 subroutine destroy_gs_solver(self, factory, equil)
 class(oft_gs_solver), intent(inout) :: self !< G-S factory/device object
 class(gs_factory), intent(inout) :: factory !< G-S factory/device object
 class(gs_equil), intent(inout) :: equil !< G-S factory/device object
-
+IF(.NOT.self%initialized)RETURN
 CALL self%rhs%delete
 CALL self%psip%delete
 CALL self%psiin%delete
@@ -2567,14 +2571,14 @@ DEALLOCATE(self%rhs,self%psip,self%psiin)
 DEALLOCATE(self%rhs_bc,self%psi_bc,self%psi_ffp,self%psi_press,self%psi_vac,self%psi_vcont)
 DEALLOCATE(self%vals_tmp,self%psi_eddy,self%tmp_vec)
 CALL self%psi_geval%delete
-IF(factory%dt>0.d0)THEN
+IF(ASSOCIATED(self%psi_dt))THEN
   CALL self%psi_dt%delete
-  IF(factory%ncoils>0)THEN
-    CALL self%psi_aug%delete
-    CALL self%tmp_aug%delete
-    DEALLOCATE(self%psi_aug,self%tmp_aug)
-  END IF
   DEALLOCATE(self%psi_dt)
+END IF
+IF(ASSOCIATED(self%psi_aug))THEN
+  CALL self%psi_aug%delete
+  CALL self%tmp_aug%delete
+  DEALLOCATE(self%psi_aug,self%tmp_aug)
 END IF
 IF(ASSOCIATED(self%saddle_save))THEN
   DEALLOCATE(equil%saddle_targets)
@@ -2584,8 +2588,10 @@ IF(ASSOCIATED(self%saddle_save))THEN
   ELSE
     DEALLOCATE(self%saddle_save)
   END IF
+  NULLIFY(self%saddle_save)
 END IF
 equil%skip_targets=.FALSE.
+self%initialized=.FALSE.
 !---
 IF(factory%compute_chi)CALL equil%get_chi
 end subroutine destroy_gs_solver
