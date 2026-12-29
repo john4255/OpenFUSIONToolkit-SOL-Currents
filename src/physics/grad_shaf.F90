@@ -192,7 +192,6 @@ TYPE :: oft_gs_solver
   REAL(r8), POINTER :: saddle_save(:,:) => NULL()
   integer(i4) :: i,ii,j,k,cell
   integer(i4) :: nl_its,ierr
-  integer(i4) :: eq_count = 0
   INTEGER(i4) :: tmap_fails = 0 !< Consecutive toroidal flux map failures
   logical :: pm_save,fail_test
   LOGICAL :: lin_step = .FALSE. !< Single frozen-source step (see @ref gs_lin_solve)?
@@ -241,6 +240,7 @@ TYPE :: gs_factory
   INTEGER(i4) :: nlim_con = 0 !< Number of node points in limiter contour list
   INTEGER(i4) :: lim_nloops = 0 !< Number of limiter loops
   INTEGER(i4) :: n_eq = 1 !< Number of limiter loops
+  INTEGER(i4) :: eq_count = 0 !< Number of time steps written to plot files
   REAL(r8) :: rmin = 0.d0 !< Minimum radial coordinate in model (see \ref doc_tokamaker_model_options_lim)
   REAL(r8) :: rmax = 0.d0 !< Maximum radial coordinate in model
   REAL(r8) :: urf = .2d0 !< Under-relaxation factor for Picard iteration
@@ -2487,8 +2487,8 @@ DO j=1,factory%ncoils
   CALL self%psi_vcont%add(1.d0,factory%coil_vcont(j),factory%psi_coil(j)%f)
 END DO
 !---Save input solution
-IF(self%plot_out.AND.factory%plot_final.AND.(self%eq_count==0))THEN
-  CALL factory%xdmf%add_timestep(REAL(self%eq_count,8))
+IF(self%plot_out.AND.factory%plot_final.AND.(factory%eq_count==0))THEN
+  CALL factory%xdmf%add_timestep(REAL(factory%eq_count,8))
   CALL equil%psi%get_local(self%vals_tmp)
   IF(equil%plasma_bounds(1)<-1.d98)THEN
     CALL factory%fe_rep%mesh%save_vertex_scalar(self%vals_tmp,factory%xdmf,'Psi')
@@ -3082,8 +3082,8 @@ IF(ASSOCIATED(equil%P_ani))CALL equil%P_ani%update(equil)
 CALL self%count_tmap_fails(equil)
 !---Output
 IF(self%plot_out.AND.factory%plot_step)THEN
-  self%eq_count=self%eq_count+1
-  CALL factory%xdmf%add_timestep(REAL(self%eq_count,8))
+  factory%eq_count=factory%eq_count+1
+  CALL factory%xdmf%add_timestep(REAL(factory%eq_count,8))
   CALL equil%psi%get_local(self%vals_tmp)
   IF(equil%plasma_bounds(1)<-1.d98)THEN
     CALL factory%fe_rep%mesh%save_vertex_scalar(self%vals_tmp,factory%xdmf,'Psi')
@@ -3215,8 +3215,8 @@ DO i=1,self%maxits
   IF(converged)THEN
     !---Output
     IF(self%save_visit.AND.self%plot_final)THEN
-      solver%eq_count=solver%eq_count+1
-      CALL self%xdmf%add_timestep(REAL(solver%eq_count,8))
+      self%eq_count=self%eq_count+1
+      CALL self%xdmf%add_timestep(REAL(self%eq_count,8))
       CALL equil%psi%get_local(solver%vals_tmp)
       IF(equil%plasma_bounds(1)<-1.d98)THEN
         CALL self%fe_rep%mesh%save_vertex_scalar(solver%vals_tmp,self%xdmf,'Psi')
